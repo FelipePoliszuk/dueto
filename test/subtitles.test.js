@@ -194,15 +194,34 @@ test('una cue de cuatro renglones se parte en oraciones y comas, con el tiempo r
   for (let i = 0; i < cues.length - 1; i++) near(cues[i].end, cues[i + 1].start);
 });
 
-test('las cues de largo normal y las abreviaturas no se tocan', () => {
-  const cues = [
-    { start: 1, end: 3, text: '- Where are you going?\n- To the store.' },
-    { start: 3, end: 6, text: 'Mr. Smith said the U.S. office opens at 9 a.m. tomorrow, so we should hurry up.' },
-  ];
-  assert.deepEqual(subs.resegment(cues), cues);
-  const split = subs.resegment([{ start: 0, end: 8, text: `${cues[1].text} I told Dr. Jones about it yesterday.` }]);
+test('los diálogos quedan juntos y las abreviaturas no cortan la oración', () => {
+  const dialogue = { start: 1, end: 3, text: '- Where are you going?\n- To the store.' };
+  const cues = subs.resegment([
+    dialogue,
+    { start: 3, end: 8, text: 'Mr. Smith said the U.S. office opens at 9 a.m. tomorrow, so we should hurry up. I told Dr. Jones about it yesterday.' },
+  ]);
+  assert.deepEqual(cues[0], dialogue);
   assert.deepEqual(
-    split.map((c) => c.text),
+    cues.slice(1).map((c) => c.text),
     ['Mr. Smith said the U.S. office opens at 9 a.m. tomorrow,', 'so we should hurry up.', 'I told Dr. Jones about it yesterday.'],
   );
+  near(cues[1].start, 3);
+  near(cues.at(-1).end, 8);
+});
+
+test('las oraciones partidas entre cues se vuelven a unir', () => {
+  // Así llega la traducción de YouTube de subtítulos automáticos: cada
+  // renglón traducido por separado, con las oraciones cortadas.
+  const cues = subs.resegment([
+    { start: 10, end: 13, text: 'jedynym sposobem na poprawę jest' },
+    { start: 13, end: 16, text: 'słuchanie. Więc dzisiaj będę do' },
+    { start: 16, end: 19, text: 'was mówić przez 45 minut.' },
+  ]);
+  assert.deepEqual(
+    cues.map((c) => c.text),
+    ['jedynym sposobem na poprawę jest słuchanie.', 'Więc dzisiaj będę do was mówić przez 45 minut.'],
+  );
+  near(cues[0].start, 10);
+  near(cues[1].end, 19);
+  assert.ok(cues[0].end > 13 && cues[0].end < 15);
 });

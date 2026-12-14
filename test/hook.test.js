@@ -204,19 +204,18 @@ test('YouTube: prende los subtítulos para capturar el token, los vuelve a apaga
 
   // El reproductor pide su pista con el token.
   h.run(
-    `new XMLHttpRequest().open('GET', 'https://www.youtube.com/api/timedtext?v=abc&sig=1&kind=asr&lang=en&variant=gemini&potc=1&pot=TOKEN&c=WEB&fmt=json3')`,
+    `new XMLHttpRequest().open('GET', 'https://www.youtube.com/api/timedtext?v=abc&sig=1&kind=asr&lang=en&variant=gemini&potc=1&pot=TOKEN&c=WEB&tlang=pl&fmt=json3')`,
   );
   await flush();
   const tracks = h.posted.find((m) => m.type === 'tracks');
   assert.deepEqual(tracks.ids, ['abc']);
-  assert.equal(tracks.canTranslateTracks, true);
 
   h.tick();
   assert.deepEqual(toggles, ['on', 'toggle']);
   assert.equal(on, false);
 
   h.send({ type: 'load', reqId: 1, key: tracks.key, trackId: '.en' });
-  h.send({ type: 'load', reqId: 2, key: tracks.key, trackId: 'a.en', tlang: 'es' });
+  h.send({ type: 'load', reqId: 2, key: tracks.key, trackId: 'a.en' });
   await flush();
   const [manual, auto] = urls.map((u) => u.searchParams);
   assert.equal(manual.get('pot'), 'TOKEN');
@@ -225,7 +224,7 @@ test('YouTube: prende los subtítulos para capturar el token, los vuelve a apaga
   assert.equal(manual.get('kind'), null);
   assert.equal(manual.get('variant'), null);
   assert.equal(auto.get('kind'), 'asr');
-  assert.equal(auto.get('tlang'), 'es');
+  assert.equal(auto.get('tlang'), null); // la traducción del reproductor no se copia
   assert.equal(auto.get('pot'), 'TOKEN');
   assert.equal(h.posted.filter((m) => m.type === 'loaded' && m.ok).length, 2);
 });

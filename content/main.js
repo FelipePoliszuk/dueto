@@ -23,12 +23,11 @@
     videoKey: null,
     selection: null,
     selectionKey: null,
-    learnCues: null,
-    nativeCues: null,
-    translations: [],
+    cues: null, // pista de origen: marca los tiempos de las dos líneas
+    nativeCues: null, // subtítulos oficiales en tu idioma, si se usan
+    translations: {}, // idioma -> traducción automática de cada cue de origen
     chunks: new Map(),
     trFrom: '',
-    trTo: '',
     gen: 0,
     renderKey: '',
     error: '',
@@ -107,43 +106,49 @@
     return platform.id === 'youtube' ? null : latest;
   }
 
+  // Pista original del video: la automática está en el idioma en que se
+  // habla; si hay una hecha a mano en ese idioma, mejor esa.
+  function originalTrack(tracks) {
+    const asr = tracks.find((t) => t.kind === 'asr');
+    if (!asr) return null;
+    return tracks.find((t) => t.kind !== 'asr' && primary(t.lang) === primary(asr.lang)) || asr;
+  }
+
+  function bestTrack(tracks) {
+    return [...tracks].sort((a, b) => (KIND_RANK[b.kind] || 0) - (KIND_RANK[a.kind] || 0))[0] || null;
+  }
+
+  // Las dos líneas salen de una misma pista de origen: su texto o su
+  // traducción automática, oración por oración, así siempre dicen lo mismo.
+  // La única excepción son los subtítulos oficiales en tu idioma, que tienen
+  // sus propios tiempos.
   function choose(set) {
     const tracks = set.tracks.filter((t) => t.kind !== 'forced');
-    let learn = pickTrack(tracks, settings.learnLang);
-    let tlang = '';
-    // YouTube puede traducir cualquier pista: si no hay subtítulos en el idioma
-    // que se aprende, se pide una traducida.
-    if (!learn && set.canTranslateTracks) {
-      // Se traduce desde el idioma original del video, que es el de la pista
-      // automática: mejor la versión hecha a mano si existe.
-      const translatable = tracks.filter((t) => t.translatable !== false);
-      const asr = translatable.find((t) => t.kind === 'asr');
-      const source =
-        (asr && translatable.find((t) => t.kind !== 'asr' && primary(t.lang) === primary(asr.lang))) ||
-        asr ||
-        translatable.sort((a, b) => (KIND_RANK[b.kind] || 0) - (KIND_RANK[a.kind] || 0))[0];
-      if (source) {
-        learn = source;
-        tlang = settings.learnLang;
-      }
+    let source = pickTrack(tracks, settings.learnLang);
+    let learn;
+    if (source) {
+      learn = { lang: source.lang, label: source.label };
+    } else {
+      // No hay subtítulos en el idioma que se aprende: se traducen desde el
+      // original, o desde tu idioma, o desde lo que haya.
+      source = originalTrack(tracks) || pickTrack(tracks, settings.nativeLang) || bestTrack(tracks);
+      if (!source) return null;
+      const from = D.langName(source.lang);
+      learn = {
+        lang: settings.learnLang,
+        machine: true,
+        label: `${D.langName(settings.learnLang)} (traducido del ${from === source.lang ? source.lang : from.toLowerCase()})`,
+      };
     }
-    if (!learn) return null;
 
     let native = null;
     if (primary(settings.learnLang) !== primary(settings.nativeLang)) {
-      const official =
-        settings.translation === 'auto' ? pickTrack(tracks.filter((t) => t !== learn), settings.nativeLang) : null;
-      native = official ? { track: official, label: official.label } : { machine: true, label: 'Traducción automática' };
+      const official = settings.translation === 'auto' ? pickTrack(tracks, settings.nativeLang) : null;
+      if (primary(source.lang) === primary(settings.nativeLang)) native = { original: true, label: source.label };
+      else if (official) native = { track: official, label: official.label };
+      else native = { machine: true, lang: settings.nativeLang, label: 'Traducción automática' };
     }
-    return {
-      learn: {
-        track: learn,
-        tlang,
-        lang: tlang || learn.lang,
-        label: tlang ? `${D.langName(tlang)} (traducido por YouTube)` : learn.label,
-      },
-      native,
-    };
+    return { source, learn, native };
   }
 
   function reselect() {
@@ -153,10 +158,9 @@
       ? JSON.stringify([
           set.key,
           set.rev,
-          sel?.learn.track.id,
-          sel?.learn.tlang,
-          sel?.native ? sel.native.track?.id || 'machine' : null,
-          settings.nativeLang,
+          sel?.source.id,
+          sel?.learn.machine ? sel.learn.lang : '',
+          sel?.native ? sel.native.track?.id || (sel.native.original ? 'original' : sel.native.lang) : null,
         ])
       : '';
     if (key === state.selectionKey) return;
@@ -164,9 +168,9 @@
     state.selectionKey = key;
     state.set = set;
     state.selection = sel;
-    state.learnCues = null;
+    state.cues = null;
     state.nativeCues = null;
-    state.translations = [];
+    state.translations = {};
     state.chunks = new Map();
     state.renderKey = '';
     state.error = '';
@@ -174,19 +178,17 @@
     overlayApi.closePopup();
 
     if (set && !sel) {
-      state.error = set.tracks.length
-        ? `Este video no tiene subtítulos en ${D.langName(settings.learnLang).toLowerCase()}`
-        : 'Este video no tiene subtítulos';
+      state.error = 'Este video no tiene subtítulos';
       state.pendingToast = `Dueto: ${state.error.charAt(0).toLowerCase()}${state.error.slice(1)}`;
       return;
     }
     if (sel) load(set, sel, state.gen);
   }
 
-  function loadCues(set, track, tlang) {
-    const key = `${set.key}|${track.id}|${tlang || ''}`;
+  function loadCues(set, track) {
+    const key = `${set.key}|${track.id}`;
     if (!cueCache.has(key)) {
-      const promise = requestPage('load', { key: set.key, trackId: track.id, tlang }).then((res) => {
+      const promise = requestPage('load', { key: set.key, trackId: track.id }).then((res) => {
         const cues = D.subs.resegment(D.subs.parseSubtitles(res.text, res.format));
         if (!cues.length) throw new Error('la pista está vacía');
         return cues;
@@ -200,20 +202,19 @@
 
   async function load(set, sel, gen) {
     try {
-      const learnCues = await loadCues(set, sel.learn.track, sel.learn.tlang);
+      const cues = await loadCues(set, sel.source);
       if (gen !== state.gen) return;
       if (sel.native?.track) {
         try {
-          const nativeCues = await loadCues(set, sel.native.track, '');
+          const nativeCues = await loadCues(set, sel.native.track);
           if (gen !== state.gen) return;
           state.nativeCues = nativeCues;
         } catch {
-          sel.native = { machine: true, label: 'Traducción automática' };
+          sel.native = { machine: true, lang: settings.nativeLang, label: 'Traducción automática' };
         }
       }
-      state.learnCues = learnCues;
-      state.trFrom = primary(sel.learn.lang);
-      state.trTo = settings.nativeLang;
+      state.cues = cues;
+      state.trFrom = primary(sel.source.lang);
       state.renderKey = '';
       state.pendingToast = `Dueto: ${sel.learn.label}${sel.native ? ` + ${sel.native.label}` : ''}`;
     } catch (err) {
@@ -225,33 +226,40 @@
 
   // ------------------------------------------------------------- traducción
 
+  // Se traduce de a CHUNK cues, el tramo actual y el siguiente.
   function ensureTranslations(index) {
-    if (!state.selection?.native?.machine || !state.learnCues) return;
+    const sel = state.selection;
+    if (!sel || !state.cues) return;
     const chunk = Math.floor(Math.max(0, index) / CHUNK);
-    requestChunk(chunk);
-    requestChunk(chunk + 1);
+    for (const line of [sel.learn, sel.native]) {
+      if (!line?.machine) continue;
+      requestChunk(line.lang, chunk);
+      requestChunk(line.lang, chunk + 1);
+    }
   }
 
-  async function requestChunk(chunk) {
-    const cues = state.learnCues;
-    if (chunk * CHUNK >= cues.length || state.chunks.has(chunk)) return;
-    state.chunks.set(chunk, 'pending');
+  async function requestChunk(lang, chunk) {
+    const cues = state.cues;
+    const id = `${lang}|${chunk}`;
+    if (chunk * CHUNK >= cues.length || state.chunks.has(id)) return;
+    state.chunks.set(id, 'pending');
     const gen = state.gen;
     const texts = cues.slice(chunk * CHUNK, (chunk + 1) * CHUNK).map((c) => c.text.replace(/\s*\n\s*/g, ' '));
     try {
-      const res = await chrome.runtime.sendMessage({ type: 'translate', texts, from: state.trFrom, to: state.trTo });
+      const res = await chrome.runtime.sendMessage({ type: 'translate', texts, from: state.trFrom, to: lang });
       if (gen !== state.gen) return;
       if (!res?.ok) throw new Error(res?.error || 'sin respuesta');
+      const out = (state.translations[lang] ||= []);
       res.results.forEach((text, i) => {
-        state.translations[chunk * CHUNK + i] = text;
+        out[chunk * CHUNK + i] = text;
       });
-      state.chunks.set(chunk, 'done');
+      state.chunks.set(id, 'done');
       state.renderKey = '';
     } catch (err) {
       if (gen !== state.gen) return;
-      state.chunks.set(chunk, 'error');
+      state.chunks.set(id, 'error');
       setTimeout(() => {
-        if (state.chunks.get(chunk) === 'error') state.chunks.delete(chunk);
+        if (state.chunks.get(id) === 'error') state.chunks.delete(id);
       }, 10000);
       overlayApi.toast(`Dueto: no se pudo traducir (${err.message})`);
     }
@@ -273,7 +281,7 @@
   }
 
   function isActive() {
-    return !!(settings.enabled && video && video.isConnected && state.learnCues && !adShowing);
+    return !!(settings.enabled && video && video.isConnected && state.cues && !adShowing);
   }
 
   function scan() {
@@ -313,30 +321,29 @@
     }
 
     const t = video.currentTime;
-    const cues = state.learnCues;
+    const cues = state.cues;
     const idxs = D.subs.activeIndices(cues, t);
-    const learnText = idxs.map((i) => cues[i].text).join('\n');
     ensureTranslations(idxs.length ? idxs[0] : D.subs.lastStartedIndex(cues, t));
 
-    let nativeText = '';
-    let nativePending = false;
-    const native = state.selection.native;
-    if (native && settings.showNative) {
-      if (native.track) {
-        if (state.nativeCues) nativeText = textAt(state.nativeCues, t);
-      } else if (idxs.length) {
-        const parts = idxs.map((i) => state.translations[i]);
-        nativePending = parts.some((p) => p == null);
-        nativeText = parts.filter((p) => p != null).join('\n');
-      }
+    // Texto de una línea que sale de la pista de origen: el original o su traducción.
+    const fromSource = (line) => {
+      const parts = idxs.map((i) => (line.machine ? state.translations[line.lang]?.[i] : cues[i].text));
+      return { text: parts.filter((p) => p != null).join('\n'), pending: parts.some((p) => p == null) };
+    };
+    const sel = state.selection;
+    const learn = fromSource(sel.learn);
+    let native = { text: '', pending: false };
+    if (sel.native && settings.showNative) {
+      if (!sel.native.track) native = fromSource(sel.native);
+      else if (state.nativeCues) native.text = textAt(state.nativeCues, t);
     }
 
-    const key = [learnText, nativeText, nativePending, settings.first, settings.fontScale, settings.bottom].join('\u0001');
+    const key = [learn.text, learn.pending, native.text, native.pending, settings.first, settings.fontScale, settings.bottom].join('\u0001');
     if (key === state.renderKey) return;
     state.renderKey = key;
 
-    const learnLine = { role: 'learn', text: learnText, clickable: true };
-    const nativeLine = { role: 'native', text: nativeText, pending: nativePending && !!learnText };
+    const learnLine = { role: 'learn', text: learn.text, clickable: true, pending: learn.pending };
+    const nativeLine = { role: 'native', text: native.text, pending: native.pending };
     overlayApi.render({
       lines: settings.first === 'native' ? [nativeLine, learnLine] : [learnLine, nativeLine],
       scale: settings.fontScale,
@@ -358,7 +365,7 @@
   }
 
   function jump(action) {
-    const cues = state.learnCues;
+    const cues = state.cues;
     const t = video.currentTime;
     const i = D.subs.lastStartedIndex(cues, t + 0.05);
     const inside = i >= 0 && cues[i].end > t;
@@ -435,7 +442,7 @@
       control('pause');
       state.pausedByPopup = true;
     }
-    const from = state.trFrom || primary(settings.learnLang);
+    const from = primary(state.selection?.learn.lang || settings.learnLang);
     const seq = ++lookupSeq;
     overlayApi.showPopup(anchor, { word, lang: from, state: 'loading' });
     try {
@@ -469,7 +476,7 @@
       tracks: set ? set.tracks.filter((t) => t.kind !== 'forced').map((t) => ({ label: t.label, lang: t.lang, kind: t.kind })) : null,
       learn: state.selection?.learn.label || null,
       native: state.selection?.native?.label || null,
-      loaded: !!state.learnCues,
+      loaded: !!state.cues,
       error: state.error,
     });
   });

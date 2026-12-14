@@ -194,14 +194,14 @@
   // ------------------------------------------------------------ tramos cortos
   //
   // Cada plataforma corta el texto a su manera: los subtítulos automáticos de
-  // YouTube vienen en pedazos de renglón que cortan las frases por la mitad, y
-  // algunas pistas traen bloques de cuatro renglones. Para leer y traducir de a
-  // una idea, el texto se vuelve a cortar en tramos de una oración, o de una
-  // parte de oración si es larga.
+  // YouTube vienen en pedazos de renglón que cortan las frases por la mitad,
+  // otras pistas traen bloques de cuatro renglones y las traducciones de
+  // YouTube siguen los cortes del original. Para leer y traducir de a una idea,
+  // el texto se vuelve a cortar en tramos de una oración, o de una parte de
+  // oración si es larga.
 
   const MAX_CHARS = 70; // largo máximo de un tramo
   const MIN_CHARS = 14; // un tramo más corto se junta con el siguiente
-  const SPLIT_OVER = 90; // sin tiempos por palabra solo se parten las cues más largas que esto
   const PAUSE = 2.5; // segundos entre palabras que cortan la frase aunque no haya punto
 
   const ABBREVIATIONS = new Set(['mr', 'mrs', 'ms', 'dr', 'sr', 'sra', 'srta', 'st', 'vs', 'etc', 'jr', 'prof']);
@@ -329,14 +329,37 @@
     return toCues(mergeShort(sentences(tokens).flatMap(splitLong)));
   }
 
+  // Diálogo: renglones que empiezan con guion, uno por persona. Se muestran
+  // juntos, como los armó quien hizo los subtítulos.
+  function isDialogue(text) {
+    const lines = text.split('\n');
+    return lines.length > 1 && lines.every((l) => /^\s*[-–—]/.test(l));
+  }
+
+  // Arma el texto corrido de toda la pista y lo corta por oraciones. Las
+  // palabras usan su propio tiempo si la pista lo trae (subtítulos automáticos
+  // de YouTube); si no, el de cada cue se reparte según el largo.
   function resegment(cues) {
-    if (cues.some((c) => c.words)) {
-      // Con tiempos por palabra se arma el texto corrido y se corta por oraciones.
-      return regroup(cues.flatMap((c) => (c.words ? timedTokens(c) : plainTokens(c))));
-    }
-    // Sin tiempos por palabra se respetan los cortes de la pista y solo se
-    // parten las cues demasiado largas.
-    return cues.flatMap((c) => (c.text.replace(/\s+/g, ' ').length > SPLIT_OVER ? regroup(plainTokens(c)) : [c]));
+    const out = [];
+    let tokens = [];
+    const flush = () => {
+      if (tokens.length) out.push(...regroup(tokens));
+      tokens = [];
+    };
+    cues.forEach((c, i) => {
+      const next = cues[i + 1];
+      // Una cue que se pisa con la siguiente (ventana que se desplaza) termina
+      // donde empieza la otra, para que las palabras queden en orden.
+      const cue = next && next.start > c.start && next.start < c.end ? { ...c, end: next.start } : c;
+      if (isDialogue(c.text)) {
+        flush();
+        out.push({ start: cue.start, end: cue.end, text: c.text });
+        return;
+      }
+      tokens.push(...(c.words ? timedTokens(cue) : plainTokens(cue)));
+    });
+    flush();
+    return out;
   }
 
   // ------------------------------------------------------------------ general

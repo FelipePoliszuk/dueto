@@ -33,14 +33,14 @@
     window.postMessage({ [TAG]: 'page', type, ...data }, location.origin);
   }
 
-  function publishSet(key, ids, tracks, info, extra = {}) {
+  function publishSet(key, ids, tracks, info) {
     sets.delete(key);
     // rev cambia en cada publicación: si el mismo video se vuelve a publicar,
     // el content script recarga las pistas.
     const rev = ++revision;
-    sets.set(key, { ids, tracks, info, extra: { ...extra, rev } });
+    sets.set(key, { ids, tracks, info, rev });
     while (sets.size > MAX_SETS) sets.delete(sets.keys().next().value);
-    post('tracks', { platform, key, ids, tracks, ...extra, rev });
+    post('tracks', { platform, key, ids, tracks, rev });
   }
 
   async function getText(url, init) {
@@ -65,7 +65,8 @@
     forcedOn: null,
   };
 
-  // Parámetros que identifican la pista y no se copian del pedido capturado.
+  // Parámetros que identifican la pista y no se copian del pedido capturado
+  // (tlang aparece si la persona usa la traducción automática de YouTube).
   const YT_TRACK_PARAMS = new Set(['lang', 'kind', 'name', 'variant', 'tlang', 'fmt']);
 
   function ytCapture(url) {
@@ -140,10 +141,10 @@
       });
       info.set(id, { baseUrl: t.baseUrl, videoId });
     }
-    publishSet(`yt:${videoId}`, [videoId], tracks, info, { canTranslateTracks: true });
+    publishSet(`yt:${videoId}`, [videoId], tracks, info);
   }
 
-  async function ytLoad(info, tlang) {
+  async function ytLoad(info) {
     const u = new URL(info.baseUrl, location.href);
     const session = yt.sessions.get(info.videoId);
     if (session) {
@@ -152,7 +153,6 @@
       }
     }
     u.searchParams.set('fmt', 'json3');
-    if (tlang) u.searchParams.set('tlang', tlang);
     const text = await getText(u.href, { credentials: 'include' });
     if (!text.trim()) throw new Error('YouTube devolvió la pista vacía');
     return { text, format: 'json3' };
@@ -439,7 +439,7 @@
     if (!msg || msg[TAG] !== 'content') return;
 
     if (msg.type === 'hello') {
-      for (const [key, set] of sets) post('tracks', { platform, key, ids: set.ids, tracks: set.tracks, ...set.extra });
+      for (const [key, set] of sets) post('tracks', { platform, key, ids: set.ids, tracks: set.tracks, rev: set.rev });
     } else if (msg.type === 'load') {
       const set = sets.get(msg.key);
       const info = set?.info.get(msg.trackId);
@@ -448,7 +448,7 @@
         return;
       }
       try {
-        const { text, format } = await loaders[platform](info, msg.tlang);
+        const { text, format } = await loaders[platform](info);
         post('loaded', { reqId: msg.reqId, ok: true, text, format });
       } catch (err) {
         post('loaded', { reqId: msg.reqId, ok: false, error: String(err?.message || err) });

@@ -9,7 +9,7 @@ Extensión de Chrome para aprender idiomas con series y videos. Muestra dos subt
 - Traducción con los subtítulos oficiales de la plataforma cuando existen en tu idioma, o traducción automática frase por frase cuando no.
 - Clic en cualquier palabra del subtítulo: pausa el video y muestra la traducción, las acepciones del diccionario y un botón para escucharla. Al cerrar el globo, el video sigue.
 - Atajos de teclado para moverse por frases.
-- En YouTube, si el video no tiene subtítulos en el idioma que aprendés, se los pide traducidos a YouTube desde el idioma original.
+- Si el video no tiene subtítulos en el idioma que aprendés, se traducen automáticamente desde la pista original, oración por oración. Las dos líneas salen de la misma pista, así que siempre dicen lo mismo.
 - Los subtítulos propios del reproductor se ocultan mientras Dueto está activo, y Dueto se oculta durante los anuncios de YouTube.
 
 ## Instalación
@@ -79,10 +79,17 @@ El hook le pasa la lista de pistas al content script con `window.postMessage`, y
 Antes de mostrarlas, las pistas pasan por `resegment` (en `content/subtitles.js`), que arma tramos de hasta 70 caracteres:
 
 - Si la pista trae el momento de cada palabra (los subtítulos automáticos de YouTube), se junta todo el texto y se corta por oraciones, con el tiempo exacto de la primera y la última palabra de cada tramo.
-- Si no lo trae, se respetan los cortes de la pista y solo se parten las cues de más de 90 caracteres, repartiendo el tiempo según el largo de cada parte.
+- Si no lo trae, el tiempo de cada cue se reparte entre sus palabras según el largo, y el texto se corta igual por oraciones: una oración partida entre dos cues se vuelve a unir y una cue de cuatro renglones se separa.
+- Los diálogos (renglones que empiezan con guion) se muestran juntos, como vienen.
 - Una oración larga se corta primero en las comas y, si sigue siendo larga, en partes parejas. Las abreviaturas (Mr., Dr., U.S., a.m.) no cuentan como fin de oración.
 
-El content script elige las pistas con este orden de preferencia: subtítulos comunes, después los subtítulos para personas sordas (CC) y por último los automáticos. Los subtítulos forzados (solo carteles) se ignoran. Sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
+El content script arma las dos líneas a partir de una sola pista de origen:
+
+- Si hay subtítulos en el idioma que aprendés, esa es la pista de origen. Entre varias, prefiere los subtítulos comunes, después los subtítulos para personas sordas (CC) y por último los automáticos. Los subtítulos forzados (solo carteles) se ignoran.
+- Si no hay, la pista de origen es la del idioma original del video (el de los subtítulos automáticos), o si no la de tu idioma, o la que haya. La línea del idioma que aprendés es su traducción automática.
+- La línea de tu idioma es la pista de origen si ya está en tu idioma, los subtítulos oficiales en tu idioma si hay y elegiste usarlos, o si no la traducción automática de la pista de origen.
+
+No se usa la traducción de YouTube (`tlang`): traduce cada renglón por separado y corta las oraciones por la mitad. Sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
 
 La capa se arma con `createElement` y nunca con `innerHTML`: YouTube exige Trusted Types y rechaza asignar HTML como texto.
 
@@ -90,7 +97,7 @@ La traducción automática usa el endpoint gratuito de Google Translate (`transl
 
 ## Estado por plataforma
 
-- YouTube: probado en un navegador real con videos con subtítulos hechos a mano, automáticos y traducidos por YouTube.
+- YouTube: probado en un navegador real con videos con subtítulos hechos a mano y automáticos, y con un idioma sin subtítulos (polaco) traducido desde el original.
 - Netflix y Prime Video: sin probar con una cuenta. La captura se basa en el mismo método que usan los scripts de descarga de subtítulos que se mantienen al día, y los tests la cubren con respuestas simuladas. Si algo falla, lo primero a revisar es si cambiaron los nombres de los campos de la respuesta o las clases CSS de `content/platforms.js`.
 
 ## Tests
@@ -117,6 +124,6 @@ Revisa la sintaxis de todos los scripts.
 ## Limitaciones conocidas
 
 - El endpoint del traductor no es oficial: puede cambiar o limitar los pedidos si se usa mucho.
-- Los subtítulos automáticos de YouTube vienen en fragmentos sin puntuación, así que su traducción frase por frase es más pobre.
+- Algunos subtítulos automáticos de YouTube vienen sin puntuación: ahí los tramos se cortan por las pausas y el largo, no por oraciones, y la traducción es más pobre.
 - En Prime Video los anuncios van insertados en el mismo video; si eso corre el tiempo del video respecto de los subtítulos, se verían desfasados después de una pausa publicitaria.
 - Netflix limita a veces la opción de mostrar todos los idiomas; en ese caso solo aparecen los de la región.
