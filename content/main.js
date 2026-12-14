@@ -152,6 +152,7 @@
     const key = set
       ? JSON.stringify([
           set.key,
+          set.rev,
           sel?.learn.track.id,
           sel?.learn.tlang,
           sel?.native ? sel.native.track?.id || 'machine' : null,
@@ -186,7 +187,7 @@
     const key = `${set.key}|${track.id}|${tlang || ''}`;
     if (!cueCache.has(key)) {
       const promise = requestPage('load', { key: set.key, trackId: track.id, tlang }).then((res) => {
-        const cues = D.subs.parseSubtitles(res.text, res.format);
+        const cues = D.subs.resegment(D.subs.parseSubtitles(res.text, res.format));
         if (!cues.length) throw new Error('la pista está vacía');
         return cues;
       });

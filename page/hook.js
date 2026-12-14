@@ -27,6 +27,7 @@
   // Conjuntos de pistas publicados, uno por video. key -> { ids, tracks, info }
   const sets = new Map();
   const MAX_SETS = 6;
+  let revision = 0;
 
   function post(type, data) {
     window.postMessage({ [TAG]: 'page', type, ...data }, location.origin);
@@ -34,9 +35,12 @@
 
   function publishSet(key, ids, tracks, info, extra = {}) {
     sets.delete(key);
-    sets.set(key, { ids, tracks, info, extra });
+    // rev cambia en cada publicación: si el mismo video se vuelve a publicar,
+    // el content script recarga las pistas.
+    const rev = ++revision;
+    sets.set(key, { ids, tracks, info, extra: { ...extra, rev } });
     while (sets.size > MAX_SETS) sets.delete(sets.keys().next().value);
-    post('tracks', { platform, key, ids, tracks, ...extra });
+    post('tracks', { platform, key, ids, tracks, ...extra, rev });
   }
 
   async function getText(url, init) {
@@ -55,6 +59,7 @@
   const yt = {
     sessions: new Map(), // videoId -> URLSearchParams del pedido capturado
     published: null,
+    publishedWithSession: false,
     waitingFor: null,
     waitingSince: 0,
     forcedOn: null,
@@ -96,7 +101,8 @@
         yt.forcedOn = null;
         if (player.isSubtitlesOn?.()) player.toggleSubtitles?.();
       }
-      return;
+      // Si se publicó sin token y el token llegó después, se publica de nuevo.
+      if (yt.publishedWithSession || !yt.sessions.has(videoId)) return;
     }
 
     const list = response.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
@@ -104,7 +110,9 @@
     const adShowing = player.classList.contains('ad-showing');
 
     if (list.length && !session) {
-      if (yt.waitingFor !== videoId) {
+      // Durante los anuncios el reproductor no pide subtítulos: la espera
+      // empieza a contar cuando termina el anuncio.
+      if (yt.waitingFor !== videoId || adShowing) {
         yt.waitingFor = videoId;
         yt.waitingSince = Date.now();
       }
@@ -118,6 +126,7 @@
 
     yt.waitingFor = null;
     yt.published = videoId;
+    yt.publishedWithSession = !!session;
     const tracks = [];
     const info = new Map();
     for (const t of list) {

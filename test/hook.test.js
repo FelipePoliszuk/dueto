@@ -229,3 +229,53 @@ test('YouTube: prende los subtítulos para capturar el token, los vuelve a apaga
   assert.equal(auto.get('pot'), 'TOKEN');
   assert.equal(h.posted.filter((m) => m.type === 'loaded' && m.ok).length, 2);
 });
+
+test('YouTube: la espera del token no corre durante el anuncio y, si llega tarde, se vuelve a publicar', async () => {
+  let ad = true;
+  const player = {
+    classList: { contains: (c) => c === 'ad-showing' && ad },
+    getPlayerResponse: () => ({
+      videoDetails: { videoId: 'abc' },
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ baseUrl: 'https://www.youtube.com/api/timedtext?v=abc&lang=en', languageCode: 'en', vssId: '.en' }],
+        },
+      },
+    }),
+    isSubtitlesOn: () => true,
+    toggleSubtitlesOn() {},
+    toggleSubtitles() {},
+  };
+  const h = loadHook('www.youtube.com', async () => ({ ok: true, status: 200, text: async () => '{}' }), {
+    pathname: '/watch',
+    search: '?v=abc',
+    player,
+  });
+  let now = 1000;
+  h.run('Date.now = () => globalThis.__now');
+  const at = (t) => {
+    now = t;
+    h.run(`globalThis.__now = ${now}`);
+    h.tick();
+  };
+
+  at(1000);
+  at(30000); // 29 s de anuncio
+  assert.equal(h.posted.length, 0);
+
+  ad = false;
+  at(31000);
+  at(41000); // 11 s desde el último momento con anuncio
+  assert.equal(h.posted.length, 0);
+  at(43000); // 13 s sin anuncio y sin token: se publica igual
+  const first = h.posted.filter((m) => m.type === 'tracks');
+  assert.equal(first.length, 1);
+
+  h.run(`new XMLHttpRequest().open('GET', 'https://www.youtube.com/api/timedtext?v=abc&lang=en&pot=TARDE&fmt=json3')`);
+  await flush();
+  const all = h.posted.filter((m) => m.type === 'tracks');
+  assert.equal(all.length, 2);
+  assert.ok(all[1].rev > all[0].rev);
+  at(45000);
+  assert.equal(h.posted.filter((m) => m.type === 'tracks').length, 2);
+});

@@ -5,6 +5,7 @@ Extensión de Chrome para aprender idiomas con series y videos. Muestra dos subt
 ## Funciones
 
 - Dos subtítulos sobre el video, uno arriba del otro. El orden se elige en el popup o con la tecla X mientras mirás.
+- Frases cortas: el texto se vuelve a cortar en tramos de una oración (o de parte de una oración si es larga), así no quedan bloques de cuatro renglones ni frases cortadas por la mitad.
 - Traducción con los subtítulos oficiales de la plataforma cuando existen en tu idioma, o traducción automática frase por frase cuando no.
 - Clic en cualquier palabra del subtítulo: pausa el video y muestra la traducción, las acepciones del diccionario y un botón para escucharla. Al cerrar el globo, el video sigue.
 - Atajos de teclado para moverse por frases.
@@ -69,11 +70,17 @@ test/                 Tests de los parsers y del hook
 
 Las plataformas no exponen los subtítulos en la página, así que `page/hook.js` se ejecuta dentro de la página (`world: "MAIN"`, al inicio de la carga) y observa los pedidos con los que el reproductor los consigue:
 
-- YouTube: la lista de pistas sale de `getPlayerResponse()` del reproductor. Desde 2025 YouTube exige un token `pot` para descargar subtítulos, y lo genera el propio reproductor. El hook captura el pedido de subtítulos del reproductor y reusa sus parámetros de sesión para pedir cualquier otra pista del mismo video. Si los subtítulos de YouTube están apagados, los prende un momento para que el reproductor haga ese pedido y después los vuelve a apagar.
+- YouTube: la lista de pistas sale de `getPlayerResponse()` del reproductor. Desde 2025 YouTube exige un token `pot` para descargar subtítulos, y lo genera el propio reproductor. El hook captura el pedido de subtítulos del reproductor y reusa sus parámetros de sesión para pedir cualquier otra pista del mismo video. Si los subtítulos de YouTube están apagados, los prende un momento para que el reproductor haga ese pedido y después los vuelve a apagar. Durante los anuncios el reproductor no pide subtítulos, así que la espera del token empieza a contar cuando termina el anuncio; si el token llega tarde, las pistas se vuelven a publicar y se recargan.
 - Netflix: el reproductor pide un manifest con `JSON.stringify` y lee la respuesta con `JSON.parse`. El hook agrega al pedido los formatos WebVTT y DFXP y pide todos los idiomas, y de la respuesta toma `timedtexttracks`. Cambiar `video.currentTime` rompe el reproductor de Netflix, así que saltar, pausar y reanudar se hace con su API interna.
 - Prime Video: el reproductor pide `GetVodPlaybackResources`; el hook busca en la respuesta `subtitleUrls` y `forcedNarrativeUrls`. Si la respuesta no los trae, repite el pedido pidiéndolos.
 
 El hook le pasa la lista de pistas al content script con `window.postMessage`, y también descarga las pistas que le piden, porque desde la página los pedidos salen con el mismo origen y las mismas cookies que usa el reproductor.
+
+Antes de mostrarlas, las pistas pasan por `resegment` (en `content/subtitles.js`), que arma tramos de hasta 70 caracteres:
+
+- Si la pista trae el momento de cada palabra (los subtítulos automáticos de YouTube), se junta todo el texto y se corta por oraciones, con el tiempo exacto de la primera y la última palabra de cada tramo.
+- Si no lo trae, se respetan los cortes de la pista y solo se parten las cues de más de 90 caracteres, repartiendo el tiempo según el largo de cada parte.
+- Una oración larga se corta primero en las comas y, si sigue siendo larga, en partes parejas. Las abreviaturas (Mr., Dr., U.S., a.m.) no cuentan como fin de oración.
 
 El content script elige las pistas con este orden de preferencia: subtítulos comunes, después los subtítulos para personas sordas (CC) y por último los automáticos. Los subtítulos forzados (solo carteles) se ignoran. Sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
 

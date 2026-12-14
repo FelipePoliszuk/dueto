@@ -36,14 +36,20 @@
     for (const c of valid) {
       const prev = out[out.length - 1];
       if (prev && Math.abs(prev.start - c.start) < 0.01 && Math.abs(prev.end - c.end) < 0.01) {
-        if (prev.text !== c.text) prev.text += `\n${c.text}`;
+        if (prev.text !== c.text) {
+          prev.text += `\n${c.text}`;
+          if (prev.words && c.words) prev.words = prev.words.concat(c.words);
+          else delete prev.words;
+        }
         continue;
       }
       if (prev && prev.text === c.text && c.start - prev.end < 0.05) {
         prev.end = Math.max(prev.end, c.end);
         continue;
       }
-      out.push({ start: c.start, end: c.end, text: c.text });
+      const cue = { start: c.start, end: c.end, text: c.text };
+      if (c.words) cue.words = c.words;
+      out.push(cue);
     }
     if (clampOverlaps) {
       for (let i = 0; i < out.length - 1; i++) {
@@ -64,7 +70,14 @@
       const text = cleanText(ev.segs.map((s) => s.utf8 || '').join(''));
       if (!text) continue;
       const start = (ev.tStartMs || 0) / 1000;
-      cues.push({ start, end: start + (ev.dDurationMs || 0) / 1000, text });
+      const cue = { start, end: start + (ev.dDurationMs || 0) / 1000, text };
+      // Los subtítulos automáticos traen el momento de cada palabra.
+      if (ev.segs.some((s) => s.tOffsetMs !== undefined)) {
+        cue.words = ev.segs
+          .map((s) => ({ text: (s.utf8 || '').trim(), start: start + (s.tOffsetMs || 0) / 1000 }))
+          .filter((w) => w.text);
+      }
+      cues.push(cue);
     }
     // Los subtítulos automáticos vienen en una ventana que se desplaza: cada
     // línea dura hasta que la tapa la siguiente.
@@ -178,6 +191,154 @@
     return finalize(cues);
   }
 
+  // ------------------------------------------------------------ tramos cortos
+  //
+  // Cada plataforma corta el texto a su manera: los subtítulos automáticos de
+  // YouTube vienen en pedazos de renglón que cortan las frases por la mitad, y
+  // algunas pistas traen bloques de cuatro renglones. Para leer y traducir de a
+  // una idea, el texto se vuelve a cortar en tramos de una oración, o de una
+  // parte de oración si es larga.
+
+  const MAX_CHARS = 70; // largo máximo de un tramo
+  const MIN_CHARS = 14; // un tramo más corto se junta con el siguiente
+  const SPLIT_OVER = 90; // sin tiempos por palabra solo se parten las cues más largas que esto
+  const PAUSE = 2.5; // segundos entre palabras que cortan la frase aunque no haya punto
+
+  const ABBREVIATIONS = new Set(['mr', 'mrs', 'ms', 'dr', 'sr', 'sra', 'srta', 'st', 'vs', 'etc', 'jr', 'prof']);
+
+  function isSentenceEnd(token) {
+    // Siglas y abreviaturas con puntos internos: U.S., a.m., e.g.
+    if (/^(?:\p{L}\.)+["'”’»)\]]*$/u.test(token)) return false;
+    const m = token.match(/([\p{L}\p{N}]*)([.!?…。！？]+)["'”’»)\]]*$/u);
+    if (!m) return false;
+    if (m[2] === '.' && (ABBREVIATIONS.has(m[1].toLowerCase()) || /^\p{Lu}$/u.test(m[1]))) return false;
+    return true;
+  }
+
+  const isClauseEnd = (token) => /[,;:—–]["'”’»)\]]*$/.test(token);
+
+  const width = (tokens) => tokens.reduce((n, t) => n + t.text.length, 0) + Math.max(0, tokens.length - 1);
+
+  // Palabras de una cue sin tiempos propios: el tiempo se reparte según el largo.
+  function plainTokens(cue) {
+    const words = cue.text.split(/\s+/).filter(Boolean);
+    const total = words.reduce((n, w) => n + w.length + 1, 0);
+    const duration = cue.end - cue.start;
+    let acc = 0;
+    return words.map((text) => {
+      const start = cue.start + (duration * acc) / total;
+      acc += text.length + 1;
+      return { text, start, end: cue.start + (duration * acc) / total };
+    });
+  }
+
+  function timedTokens(cue) {
+    return cue.words.map((w, i) => ({ text: w.text, start: w.start, end: i < cue.words.length - 1 ? cue.words[i + 1].start : cue.end }));
+  }
+
+  function sentences(tokens) {
+    const out = [];
+    let cur = [];
+    tokens.forEach((t, i) => {
+      cur.push(t);
+      const next = tokens[i + 1];
+      if (!next || isSentenceEnd(t.text) || next.start - t.start > PAUSE) {
+        out.push(cur);
+        cur = [];
+      }
+    });
+    return out;
+  }
+
+  // Parte en tramos de largo parecido.
+  function balance(tokens) {
+    const parts = Math.ceil(width(tokens) / MAX_CHARS);
+    const target = width(tokens) / parts;
+    const out = [];
+    let cur = [];
+    for (const t of tokens) {
+      if (cur.length && out.length < parts - 1 && width(cur) + 1 + t.text.length / 2 > target) {
+        out.push(cur);
+        cur = [];
+      }
+      cur.push(t);
+    }
+    out.push(cur);
+    return out;
+  }
+
+  // Una oración larga se corta primero en las comas y, si un pedazo sigue
+  // siendo largo, en partes parejas.
+  function splitLong(tokens) {
+    if (width(tokens) <= MAX_CHARS) return [tokens];
+    const clauses = [];
+    let cur = [];
+    for (const t of tokens) {
+      cur.push(t);
+      if (isClauseEnd(t.text)) {
+        clauses.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length) clauses.push(cur);
+    const packed = [];
+    cur = [];
+    for (const clause of clauses) {
+      if (cur.length && width(cur) + 1 + width(clause) > MAX_CHARS) {
+        packed.push(cur);
+        cur = [];
+      }
+      cur = cur.concat(clause);
+    }
+    if (cur.length) packed.push(cur);
+    return packed.flatMap((p) => (width(p) <= MAX_CHARS ? [p] : balance(p)));
+  }
+
+  function mergeShort(pieces) {
+    const out = [];
+    for (const piece of pieces) {
+      const prev = out[out.length - 1];
+      if (
+        prev &&
+        width(prev) < MIN_CHARS &&
+        width(prev) + 1 + width(piece) <= MAX_CHARS &&
+        piece[0].start - prev[prev.length - 1].start <= PAUSE
+      ) {
+        out[out.length - 1] = prev.concat(piece);
+      } else {
+        out.push(piece);
+      }
+    }
+    return out;
+  }
+
+  function toCues(pieces) {
+    const cues = pieces.map((p) => ({
+      start: p[0].start,
+      end: p[p.length - 1].end,
+      text: p.map((t) => t.text).join(' '),
+    }));
+    // Sin huecos cortos entre tramos (parpadea) y sin superposiciones.
+    for (let i = 0; i < cues.length - 1; i++) {
+      if (cues[i + 1].start - cues[i].end < 0.6) cues[i].end = cues[i + 1].start;
+    }
+    return cues.filter((c) => c.end > c.start);
+  }
+
+  function regroup(tokens) {
+    return toCues(mergeShort(sentences(tokens).flatMap(splitLong)));
+  }
+
+  function resegment(cues) {
+    if (cues.some((c) => c.words)) {
+      // Con tiempos por palabra se arma el texto corrido y se corta por oraciones.
+      return regroup(cues.flatMap((c) => (c.words ? timedTokens(c) : plainTokens(c))));
+    }
+    // Sin tiempos por palabra se respetan los cortes de la pista y solo se
+    // parten las cues demasiado largas.
+    return cues.flatMap((c) => (c.text.replace(/\s+/g, ' ').length > SPLIT_OVER ? regroup(plainTokens(c)) : [c]));
+  }
+
   // ------------------------------------------------------------------ general
 
   function parseSubtitles(text, format) {
@@ -223,6 +384,7 @@
     parseJson3,
     parseVtt,
     parseTtml,
+    resegment,
     decodeEntities,
     lastStartedIndex,
     activeIndices,

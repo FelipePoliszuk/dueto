@@ -156,3 +156,53 @@ test('búsqueda de la cue activa', () => {
 test('formato desconocido', () => {
   assert.throws(() => subs.parseSubtitles('hola'), /desconocido/);
 });
+
+// Muestra real de subtítulos automáticos de YouTube: renglones de unas siete
+// palabras que cortan las oraciones por la mitad, con el tiempo de cada palabra.
+const automatic = require('./youtube-automatico.json');
+
+test('los subtítulos automáticos se vuelven a cortar por oraciones con el tiempo de cada palabra', () => {
+  const cues = subs.resegment(subs.parseJson3(automatic));
+  const texts = cues.map((c) => c.text);
+  assert.ok(texts.includes('the only way to improve is to listen.'));
+  const today = cues.find((c) => c.text === 'So today I am going to speak at you for 45 minutes.');
+  assert.ok(today, texts.join(' | '));
+  near(today.start, 13.9); // "So" está 1 s después del inicio del renglón de las 12.9 s
+  for (const c of cues) assert.ok(c.text.length <= 70, c.text);
+  for (let i = 0; i < cues.length - 1; i++) assert.ok(cues[i].end <= cues[i + 1].start + 1e-9);
+});
+
+test('una cue de cuatro renglones se parte en oraciones y comas, con el tiempo repartido', () => {
+  const text = [
+    'in the wild, like out there, like in the',
+    'world, the only way to improve is to',
+    'listen. So today I am going to speak at',
+    'you for 45 minutes. We are going to have',
+  ].join('\n');
+  const cues = subs.resegment([{ start: 10, end: 20, text }]);
+  assert.deepEqual(
+    cues.map((c) => c.text),
+    [
+      'in the wild, like out there, like in the world,',
+      'the only way to improve is to listen.',
+      'So today I am going to speak at you for 45 minutes.',
+      'We are going to have',
+    ],
+  );
+  near(cues[0].start, 10);
+  near(cues.at(-1).end, 20);
+  for (let i = 0; i < cues.length - 1; i++) near(cues[i].end, cues[i + 1].start);
+});
+
+test('las cues de largo normal y las abreviaturas no se tocan', () => {
+  const cues = [
+    { start: 1, end: 3, text: '- Where are you going?\n- To the store.' },
+    { start: 3, end: 6, text: 'Mr. Smith said the U.S. office opens at 9 a.m. tomorrow, so we should hurry up.' },
+  ];
+  assert.deepEqual(subs.resegment(cues), cues);
+  const split = subs.resegment([{ start: 0, end: 8, text: `${cues[1].text} I told Dr. Jones about it yesterday.` }]);
+  assert.deepEqual(
+    split.map((c) => c.text),
+    ['Mr. Smith said the U.S. office opens at 9 a.m. tomorrow,', 'so we should hurry up.', 'I told Dr. Jones about it yesterday.'],
+  );
+});
