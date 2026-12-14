@@ -1,0 +1,115 @@
+# Dueto
+
+Extensión de Chrome para aprender idiomas con series y videos. Muestra dos subtítulos a la vez en YouTube, Netflix y Prime Video: el del idioma que estás aprendiendo y su traducción. La idea es parecida a Language Reactor, con una diferencia principal: elegís qué subtítulo va primero.
+
+## Funciones
+
+- Dos subtítulos sobre el video, uno arriba del otro. El orden se elige en el popup o con la tecla X mientras mirás.
+- Traducción con los subtítulos oficiales de la plataforma cuando existen en tu idioma, o traducción automática frase por frase cuando no.
+- Clic en cualquier palabra del subtítulo: pausa el video y muestra la traducción, las acepciones del diccionario y un botón para escucharla. Al cerrar el globo, el video sigue.
+- Atajos de teclado para moverse por frases.
+- En YouTube, si el video no tiene subtítulos en el idioma que aprendés, se los pide traducidos a YouTube desde el idioma original.
+- Los subtítulos propios del reproductor se ocultan mientras Dueto está activo, y Dueto se oculta durante los anuncios de YouTube.
+
+## Instalación
+
+La extensión no está publicada en la Chrome Web Store: se carga desde esta carpeta.
+
+1. Abrí `chrome://extensions`.
+2. Activá el modo de desarrollador (arriba a la derecha).
+3. Tocá "Cargar descomprimida" y elegí la carpeta del proyecto.
+4. Fijá el ícono de Dueto en la barra para tener a mano los ajustes.
+
+Funciona en Chrome y en los navegadores basados en Chromium: Brave, Edge y Opera. Hace falta Chrome 111 o posterior.
+
+Después de cambiar el código, tocá el botón de recargar de la extensión en `chrome://extensions` y recargá la pestaña del video.
+
+## Uso
+
+Abrí un video. Cuando Dueto carga los subtítulos muestra un aviso corto arriba del video con las pistas que eligió.
+
+En el popup se configura:
+
+- Estoy aprendiendo: el idioma del subtítulo principal.
+- Mi idioma: el idioma de la traducción.
+- Traducción: subtítulos oficiales si hay, o siempre traducción automática.
+- Qué subtítulo va primero: el del idioma que aprendés o el tuyo.
+- Tamaño y altura de los subtítulos.
+
+El popup también muestra qué encontró en la pestaña actual: cuántas pistas tiene el video y cuáles se están mostrando.
+
+### Atajos
+
+| Tecla | Acción |
+| --- | --- |
+| A | Frase anterior |
+| S | Repetir la frase actual |
+| D | Frase siguiente |
+| X | Invertir el orden de los subtítulos |
+| Z | Mostrar u ocultar la traducción |
+| Esc | Cerrar el globo de una palabra |
+
+Los atajos solo funcionan cuando Dueto está mostrando subtítulos, y no se activan mientras escribís en un campo de texto.
+
+## Cómo funciona
+
+```
+manifest.json         Declaración de la extensión (Manifest V3)
+background.js         Service worker: pedidos al traductor
+page/hook.js          Corre dentro de la página y captura las pistas de cada plataforma
+content/subtitles.js  Lectura de los formatos json3, WebVTT, SRT y TTML/DFXP
+content/platforms.js  Lo que cambia por plataforma del lado del content script
+content/overlay.js    Capa visual: subtítulos, globo de palabras y avisos
+content/main.js       Elección de pistas, sincronización, traducción y atajos
+shared/languages.js   Idiomas disponibles y ajustes por defecto
+popup/                Ventana de ajustes
+icons/                Íconos de la extensión
+test/                 Tests de los parsers y del hook
+```
+
+Las plataformas no exponen los subtítulos en la página, así que `page/hook.js` se ejecuta dentro de la página (`world: "MAIN"`, al inicio de la carga) y observa los pedidos con los que el reproductor los consigue:
+
+- YouTube: la lista de pistas sale de `getPlayerResponse()` del reproductor. Desde 2025 YouTube exige un token `pot` para descargar subtítulos, y lo genera el propio reproductor. El hook captura el pedido de subtítulos del reproductor y reusa sus parámetros de sesión para pedir cualquier otra pista del mismo video. Si los subtítulos de YouTube están apagados, los prende un momento para que el reproductor haga ese pedido y después los vuelve a apagar.
+- Netflix: el reproductor pide un manifest con `JSON.stringify` y lee la respuesta con `JSON.parse`. El hook agrega al pedido los formatos WebVTT y DFXP y pide todos los idiomas, y de la respuesta toma `timedtexttracks`. Cambiar `video.currentTime` rompe el reproductor de Netflix, así que saltar, pausar y reanudar se hace con su API interna.
+- Prime Video: el reproductor pide `GetVodPlaybackResources`; el hook busca en la respuesta `subtitleUrls` y `forcedNarrativeUrls`. Si la respuesta no los trae, repite el pedido pidiéndolos.
+
+El hook le pasa la lista de pistas al content script con `window.postMessage`, y también descarga las pistas que le piden, porque desde la página los pedidos salen con el mismo origen y las mismas cookies que usa el reproductor.
+
+El content script elige las pistas con este orden de preferencia: subtítulos comunes, después los subtítulos para personas sordas (CC) y por último los automáticos. Los subtítulos forzados (solo carteles) se ignoran. Sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
+
+La capa se arma con `createElement` y nunca con `innerHTML`: YouTube exige Trusted Types y rechaza asignar HTML como texto.
+
+La traducción automática usa el endpoint gratuito de Google Translate (`translate.googleapis.com/translate_a/single`) desde el service worker. Las frases se traducen de a 20, unidas por saltos de línea, a medida que avanza el video; si la cantidad de líneas de la respuesta no coincide, se traducen de a una.
+
+## Estado por plataforma
+
+- YouTube: probado en un navegador real con videos con subtítulos hechos a mano, automáticos y traducidos por YouTube.
+- Netflix y Prime Video: sin probar con una cuenta. La captura se basa en el mismo método que usan los scripts de descarga de subtítulos que se mantienen al día, y los tests la cubren con respuestas simuladas. Si algo falla, lo primero a revisar es si cambiaron los nombres de los campos de la respuesta o las clases CSS de `content/platforms.js`.
+
+## Tests
+
+```bash
+npm test
+```
+
+Corren con el runner de Node (versión 18 o posterior), sin dependencias. Cubren los parsers de cada formato y el hook de las tres plataformas en un entorno simulado.
+
+```bash
+npm run check
+```
+
+Revisa la sintaxis de todos los scripts.
+
+## Agregar una plataforma
+
+1. Agregar el dominio en los dos bloques de `content_scripts` de `manifest.json`.
+2. En `page/hook.js`, detectar la plataforma, interceptar el pedido donde el reproductor recibe la lista de subtítulos, publicar las pistas con `publishSet` y sumar un cargador en `loaders`.
+3. En `content/platforms.js`, indicar cómo encontrar el video, qué identifica al video actual, cómo detectar anuncios y qué selector tienen los subtítulos propios.
+4. Si el formato es nuevo, agregar el parser en `content/subtitles.js` con su test.
+
+## Limitaciones conocidas
+
+- El endpoint del traductor no es oficial: puede cambiar o limitar los pedidos si se usa mucho.
+- Los subtítulos automáticos de YouTube vienen en fragmentos sin puntuación, así que su traducción frase por frase es más pobre.
+- En Prime Video los anuncios van insertados en el mismo video; si eso corre el tiempo del video respecto de los subtítulos, se verían desfasados después de una pausa publicitaria.
+- Netflix limita a veces la opción de mostrar todos los idiomas; en ese caso solo aparecen los de la región.

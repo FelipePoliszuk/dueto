@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dueto</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="../icons/icon32.png" alt="" width="24" height="24" />
+      <h1>Dueto</h1>
+      <label class="switch" title="Activar o desactivar">
+        <input type="checkbox" id="enabled" />
+        <span></span>
+      </label>
+    </header>
+
+    <section class="status" id="status">Buscando el video…</section>
+
+    <section>
+      <h2>Idiomas</h2>
+      <div class="grid">
+        <label>
+          Estoy aprendiendo
+          <select id="learnLang"></select>
+        </label>
+        <label>
+          Mi idioma
+          <select id="nativeLang"></select>
+        </label>
+        <label class="wide">
+          Traducción
+          <select id="translation">
+            <option value="auto">Subtítulos oficiales si hay, si no automática</option>
+            <option value="machine">Siempre traducción automática</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Qué subtítulo va primero</h2>
+      <div class="segmented" role="radiogroup">
+        <button type="button" data-first="learn" role="radio"></button>
+        <button type="button" data-first="native" role="radio"></button>
+      </div>
+      <div class="preview" aria-hidden="true">
+        <div class="line" data-role="learn">I was a government major</div>
+        <div class="line" data-role="native">Estudiaba ciencias políticas</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Aspecto</h2>
+      <label class="range">
+        <span>Tamaño</span>
+        <input type="range" id="fontScale" min="0.7" max="1.6" step="0.05" />
+        <output id="fontScaleOut"></output>
+      </label>
+      <label class="range">
+        <span>Altura</span>
+        <input type="range" id="bottom" min="2" max="40" step="1" />
+        <output id="bottomOut"></output>
+      </label>
+    </section>
+
+    <section>
+      <h2>Atajos en el video</h2>
+      <ul class="keys">
+        <li><kbd>A</kbd>Anterior</li>
+        <li><kbd>S</kbd>Repetir</li>
+        <li><kbd>D</kbd>Siguiente</li>
+        <li><kbd>X</kbd>Invertir</li>
+        <li><kbd>Z</kbd>Traducción</li>
+        <li title="Hacé clic en una palabra para ver qué significa"><kbd>Clic</kbd>Palabra</li>
+      </ul>
+    </section>
+
+    <script src="../shared/languages.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

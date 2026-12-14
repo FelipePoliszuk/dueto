@@ -1,0 +1,73 @@
+{
+  "manifest_version": 3,
+  "name": "Dueto",
+  "version": "0.1.0",
+  "description": "Subtítulos dobles para aprender idiomas en YouTube, Netflix y Prime Video.",
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Dueto",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://translate.googleapis.com/*"],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/*gp/video/*",
+        "*://*.amazon.ca/*gp/video/*",
+        "*://*.amazon.com.mx/*gp/video/*",
+        "*://*.amazon.com.br/*gp/video/*",
+        "*://*.amazon.co.uk/*gp/video/*",
+        "*://*.amazon.de/*gp/video/*",
+        "*://*.amazon.es/*gp/video/*",
+        "*://*.amazon.fr/*gp/video/*",
+        "*://*.amazon.it/*gp/video/*",
+        "*://*.amazon.co.jp/*gp/video/*"
+      ],
+      "js": ["page/hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.netflix.com/*",
+        "*://*.primevideo.com/*",
+        "*://*.amazon.com/*gp/video/*",
+        "*://*.amazon.ca/*gp/video/*",
+        "*://*.amazon.com.mx/*gp/video/*",
+        "*://*.amazon.com.br/*gp/video/*",
+        "*://*.amazon.co.uk/*gp/video/*",
+        "*://*.amazon.de/*gp/video/*",
+        "*://*.amazon.es/*gp/video/*",
+        "*://*.amazon.fr/*gp/video/*",
+        "*://*.amazon.it/*gp/video/*",
+        "*://*.amazon.co.jp/*gp/video/*"
+      ],
+      "js": [
+        "shared/languages.js",
+        "content/subtitles.js",
+        "content/platforms.js",
+        "content/overlay.js",
+        "content/main.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
