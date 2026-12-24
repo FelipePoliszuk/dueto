@@ -163,6 +163,9 @@
   // El reproductor pide un "manifest" con JSON.stringify y lee la respuesta con
   // JSON.parse. Al pedido se le agregan los formatos de subtítulo que interesan
   // y que muestre todos los idiomas; de la respuesta se sacan las pistas.
+  //
+  // Adaptado de "Netflix - subtitle downloader", de Tithen-Firion (MIT):
+  // https://github.com/Tithen-Firion/UserScripts
 
   const NF_PROFILES = ['webvtt-lssdh-ios8', 'imsc1.1', 'dfxp-ls-sdh', 'simplesdh'];
   const nfAliases = new Map(); // movieId -> id que aparece en la URL
@@ -254,6 +257,9 @@
   // El reproductor pide GetVodPlaybackResources y la respuesta trae, entre
   // otras cosas, la lista de subtítulos (subtitleUrls, forcedNarrativeUrls).
   // Si la respuesta no los trae, se repite el pedido pidiéndolos.
+  //
+  // Adaptado de "Amazon Video - subtitle downloader", de Tithen-Firion (MIT):
+  // https://github.com/Tithen-Firion/UserScripts
 
   const pv = { replayed: new Set(), counter: 0 };
 

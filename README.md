@@ -2,6 +2,10 @@
 
 Extensión de Chrome para aprender idiomas con series y videos. Muestra dos subtítulos a la vez en YouTube, Netflix y Prime Video: el del idioma que estás aprendiendo y su traducción. La idea es parecida a Language Reactor, con una diferencia principal: elegís qué subtítulo va primero.
 
+En YouTube está probada. En Netflix y Prime Video todavía no se probó con una cuenta real: ver [Estado por plataforma](#estado-por-plataforma).
+
+Es un proyecto personal, sin relación con YouTube, Netflix, Amazon ni Language Reactor.
+
 ## Funciones
 
 - Dos subtítulos sobre el video, uno arriba del otro. El orden se elige en el popup o con la tecla X mientras mirás.
@@ -9,17 +13,23 @@ Extensión de Chrome para aprender idiomas con series y videos. Muestra dos subt
 - Traducción con los subtítulos oficiales de la plataforma cuando existen en tu idioma, o traducción automática frase por frase cuando no.
 - Clic en cualquier palabra del subtítulo: pausa el video y muestra la traducción, las acepciones del diccionario y un botón para escucharla. Al cerrar el globo, el video sigue.
 - Atajos de teclado para moverse por frases.
-- Si el video no tiene subtítulos en el idioma que aprendés, se traducen automáticamente desde la pista original, oración por oración. Las dos líneas salen de la misma pista, así que siempre dicen lo mismo.
+- Si el video no tiene subtítulos en el idioma que aprendés, se traducen automáticamente desde la pista original, oración por oración.
 - Los subtítulos propios del reproductor se ocultan mientras Dueto está activo, y Dueto se oculta durante los anuncios de YouTube.
 
 ## Instalación
 
-La extensión no está publicada en la Chrome Web Store: se carga desde esta carpeta.
+La extensión no está publicada en la Chrome Web Store: se carga desde una carpeta.
 
-1. Abrí `chrome://extensions`.
-2. Activá el modo de desarrollador (arriba a la derecha).
-3. Tocá "Cargar descomprimida" y elegí la carpeta del proyecto.
-4. Fijá el ícono de Dueto en la barra para tener a mano los ajustes.
+1. Bajá el [ZIP del proyecto](https://github.com/FelipePoliszuk/dueto/archive/refs/heads/main.zip) y descomprimilo, o cloná el repositorio:
+
+   ```bash
+   git clone https://github.com/FelipePoliszuk/dueto.git
+   ```
+
+2. Abrí `chrome://extensions`.
+3. Activá el modo de desarrollador (arriba a la derecha).
+4. Tocá "Cargar descomprimida" y elegí la carpeta del proyecto, la que tiene `manifest.json`. No la borres después: Chrome la sigue usando.
+5. Fijá el ícono de Dueto en la barra para tener a mano los ajustes.
 
 Funciona en Chrome y en los navegadores basados en Chromium: Brave, Edge y Opera. Hace falta Chrome 111 o posterior.
 
@@ -52,13 +62,20 @@ El popup también muestra qué encontró en la pestaña actual: cuántas pistas 
 
 Los atajos solo funcionan cuando Dueto está mostrando subtítulos, y no se activan mientras escribís en un campo de texto.
 
+## Privacidad
+
+- Para la traducción automática, Dueto le manda a Google Translate el texto de los subtítulos, y también cada palabra en la que hacés clic. No manda el nombre ni la dirección del video.
+- Los ajustes se guardan con `chrome.storage.sync`: si tenés la sincronización de Chrome activada, viajan con tu cuenta de Google.
+- La pronunciación usa las voces del navegador, y algunas pueden necesitar internet.
+- No hay servidor propio, estadísticas ni registro de lo que mirás.
+
 ## Cómo funciona
 
 ```
 manifest.json         Declaración de la extensión (Manifest V3)
 background.js         Service worker: pedidos al traductor
 page/hook.js          Corre dentro de la página y captura las pistas de cada plataforma
-content/subtitles.js  Lectura de los formatos json3, WebVTT, SRT y TTML/DFXP
+content/subtitles.js  Lectura de los formatos json3, WebVTT, SRT y TTML/DFXP, y corte por oraciones
 content/platforms.js  Lo que cambia por plataforma del lado del content script
 content/overlay.js    Capa visual: subtítulos, globo de palabras y avisos
 content/main.js       Elección de pistas, sincronización, traducción y atajos
@@ -83,13 +100,15 @@ Antes de mostrarlas, las pistas pasan por `resegment` (en `content/subtitles.js`
 - Los diálogos (renglones que empiezan con guion) se muestran juntos, como vienen.
 - Una oración larga se corta primero en las comas y, si sigue siendo larga, en partes parejas. Las abreviaturas (Mr., Dr., U.S., a.m.) no cuentan como fin de oración.
 
-El content script arma las dos líneas a partir de una sola pista de origen:
+El content script arma las dos líneas a partir de una pista de origen:
 
 - Si hay subtítulos en el idioma que aprendés, esa es la pista de origen. Entre varias, prefiere los subtítulos comunes, después los subtítulos para personas sordas (CC) y por último los automáticos. Los subtítulos forzados (solo carteles) se ignoran.
 - Si no hay, la pista de origen es la del idioma original del video (el de los subtítulos automáticos), o si no la de tu idioma, o la que haya. La línea del idioma que aprendés es su traducción automática.
-- La línea de tu idioma es la pista de origen si ya está en tu idioma, los subtítulos oficiales en tu idioma si hay y elegiste usarlos, o si no la traducción automática de la pista de origen.
+- La línea de tu idioma es la pista de origen si ya está en tu idioma, los subtítulos oficiales en tu idioma si hay y elegiste usarlos, o si no la traducción automática de la pista de origen. Los oficiales tienen sus propios tiempos y cortes, así que ahí las dos líneas pueden no coincidir oración por oración.
 
-No se usa la traducción de YouTube (`tlang`): traduce cada renglón por separado y corta las oraciones por la mitad. Sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
+No se usa la traducción de YouTube (`tlang`): traduce cada renglón por separado y corta las oraciones por la mitad.
+
+El content script sigue el tiempo del video y dibuja las dos líneas en una capa con shadow DOM sobre el rectángulo del video; en pantalla completa la capa se muda dentro del elemento que está en pantalla completa.
 
 La capa se arma con `createElement` y nunca con `innerHTML`: YouTube exige Trusted Types y rechaza asignar HTML como texto.
 
@@ -98,7 +117,7 @@ La traducción automática usa el endpoint gratuito de Google Translate (`transl
 ## Estado por plataforma
 
 - YouTube: probado en un navegador real con videos con subtítulos hechos a mano y automáticos, y con un idioma sin subtítulos (polaco) traducido desde el original.
-- Netflix y Prime Video: sin probar con una cuenta. La captura se basa en el mismo método que usan los scripts de descarga de subtítulos que se mantienen al día, y los tests la cubren con respuestas simuladas. Si algo falla, lo primero a revisar es si cambiaron los nombres de los campos de la respuesta o las clases CSS de `content/platforms.js`.
+- Netflix y Prime Video: sin probar con una cuenta. La captura sigue el método de los scripts de Tithen-Firion (ver [Créditos](#créditos)), y los tests la cubren con respuestas simuladas. Si algo falla, lo primero a revisar es si cambiaron los nombres de los campos de la respuesta o las clases CSS de `content/platforms.js`.
 
 ## Tests
 
@@ -127,3 +146,11 @@ Revisa la sintaxis de todos los scripts.
 - Algunos subtítulos automáticos de YouTube vienen sin puntuación: ahí los tramos se cortan por las pausas y el largo, no por oraciones, y la traducción es más pobre.
 - En Prime Video los anuncios van insertados en el mismo video; si eso corre el tiempo del video respecto de los subtítulos, se verían desfasados después de una pausa publicitaria.
 - Netflix limita a veces la opción de mostrar todos los idiomas; en ese caso solo aparecen los de la región.
+
+## Créditos
+
+La captura de subtítulos en Netflix y Prime Video está adaptada de los [UserScripts de Tithen-Firion](https://github.com/Tithen-Firion/UserScripts), publicados con licencia MIT.
+
+## Licencia
+
+[MIT](LICENSE)
