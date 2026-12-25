@@ -1,6 +1,7 @@
 // Lo que cambia de una plataforma a otra del lado del content script: cómo
-// encontrar el video, qué identifica al video actual, cómo detectar anuncios y
-// qué elementos son los subtítulos propios del reproductor, que se ocultan.
+// encontrar el video, qué identifica al video actual, cómo detectar anuncios,
+// qué elementos son los subtítulos propios del reproductor, que se ocultan, y
+// cómo es el link a un momento del video (linkAt, para las palabras guardadas).
 (function () {
   const D = (globalThis.Dueto = globalThis.Dueto || {});
 
@@ -29,6 +30,9 @@
       videoKey() {
         return new URLSearchParams(location.search).get('v') || '';
       },
+      linkAt(seconds) {
+        return { url: `https://www.youtube.com/watch?v=${this.videoKey()}&t=${Math.floor(seconds)}s`, timed: true };
+      },
       isAd() {
         return !!document.querySelector('#movie_player.ad-showing');
       },
@@ -44,6 +48,9 @@
       },
       videoKey() {
         return (location.pathname.match(/\/watch\/(\d+)/) || [])[1] || '';
+      },
+      linkAt(seconds) {
+        return { url: `https://www.netflix.com/watch/${this.videoKey()}?t=${Math.floor(seconds)}`, timed: true };
       },
       isAd() {
         return false;
@@ -62,6 +69,10 @@
       // lista de pistas recibida.
       videoKey() {
         return '';
+      },
+      // Prime Video no tiene un link documentado a un momento: va a la página del título.
+      linkAt() {
+        return { url: `${location.origin}${location.pathname}`, timed: false };
       },
       isAd() {
         return !!document.querySelector('.atvwebplayersdk-ad-timer-text, .atvwebplayersdk-adtimeindicator-text');

@@ -104,11 +104,125 @@ async function refreshStatus() {
   }
 }
 
+// ------------------------------------------------- palabras guardadas
+
+let words = [];
+let wordsOpen = false;
+let wordsLang = ''; // '' = todos los idiomas
+let removed = null; // última palabra borrada, para poder deshacer
+let noticeTimer = 0;
+
+const primary = (code) => String(code || '').split('-')[0];
+const visibleWords = () => words.filter((w) => !wordsLang || primary(w.lang) === wordsLang);
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+
+function notice(text, { undo = false } = {}) {
+  const box = $('notice');
+  box.firstElementChild.textContent = text;
+  $('undo').hidden = !undo;
+  box.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    box.hidden = true;
+    removed = null;
+  }, undo ? 7000 : 3000);
+}
+
+function wordRow(w) {
+  const head = el('div', 'word-head', el('strong', '', w.word), el('span', 'translation', w.translation));
+  const remove = el('button', 'remove', '×');
+  remove.type = 'button';
+  remove.title = `Borrar "${w.word}"`;
+  remove.setAttribute('aria-label', remove.title);
+  remove.addEventListener('click', async () => {
+    await chrome.storage.local.remove(w.key);
+    removed = w;
+    notice(`Borraste "${w.word}".`, { undo: true });
+  });
+  head.append(remove);
+
+  const row = el('li', '', head);
+  if (w.phrase) {
+    const parts = D.words.splitPhrase(w.phrase, w.word);
+    row.append(parts ? el('p', 'phrase', parts[0], el('b', '', parts[1]), parts[2]) : el('p', 'phrase', w.phrase));
+  }
+  if (w.phraseTranslation) row.append(el('p', 'phrase', w.phraseTranslation));
+  if (D.words.isWebUrl(w.url)) {
+    const link = el('a', '', D.words.sourceLabel(w));
+    link.href = w.url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    row.append(link);
+  }
+  return row;
+}
+
+function renderWords() {
+  const langs = [...new Set(words.map((w) => primary(w.lang)))];
+  if (!langs.includes(wordsLang)) wordsLang = '';
+  $('wordsLang').replaceChildren(new Option('Todos', ''), ...langs.map((code) => new Option(D.langName(code), code)));
+  $('wordsLang').value = wordsLang;
+  $('wordsLang').hidden = langs.length < 2;
+
+  $('viewToggle').textContent = wordsOpen ? 'Ajustes' : `Palabras${words.length ? ` (${words.length})` : ''}`;
+  $('viewToggle').setAttribute('aria-expanded', String(wordsOpen));
+  $('wordsView').hidden = !wordsOpen;
+  $('settingsView').hidden = wordsOpen;
+  $('wordsEmpty').hidden = words.length > 0;
+  $('wordsActions').hidden = words.length === 0;
+  $('wordsList').replaceChildren(...visibleWords().map(wordRow));
+}
+
+async function loadWords() {
+  words = D.words.fromStorage(await chrome.storage.local.get(null));
+  renderWords();
+}
+
+$('viewToggle').addEventListener('click', () => {
+  wordsOpen = !wordsOpen;
+  renderWords();
+});
+$('wordsLang').addEventListener('change', (e) => {
+  wordsLang = e.target.value;
+  renderWords();
+});
+$('undo').addEventListener('click', async () => {
+  if (!removed) return;
+  const { key, ...word } = removed;
+  removed = null;
+  $('notice').hidden = true;
+  await chrome.storage.local.set({ [key]: word });
+});
+$('exportAnki').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([D.words.toAnki(visibleWords())], { type: 'text/plain;charset=utf-8' }));
+  const link = el('a');
+  link.href = url;
+  link.download = `dueto-${wordsLang || 'palabras'}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  notice('Archivo descargado. En Anki: Archivo > Importar.');
+});
+$('copyWords').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(D.words.toText(visibleWords()));
+    notice('Lista copiada.');
+  } catch {
+    notice('No se pudo copiar la lista.');
+  }
+});
+
 chrome.storage.sync.get(D.DEFAULT_SETTINGS).then((stored) => {
   settings = { ...D.DEFAULT_SETTINGS, ...stored };
   render();
 });
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local') loadWords();
   if (area !== 'sync') return;
   for (const [key, { newValue }] of Object.entries(changes)) {
     if (key in D.DEFAULT_SETTINGS) settings[key] = newValue ?? D.DEFAULT_SETTINGS[key];
@@ -117,5 +231,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 render();
+renderWords();
+loadWords();
 refreshStatus();
 setInterval(refreshStatus, 1000);

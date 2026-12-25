@@ -105,6 +105,10 @@
     }
     .icon:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
     .icon svg { width: 18px; height: 18px; }
+    .icon:focus-visible { outline: 2px solid #ffd978; }
+    .icon:disabled { opacity: 0.35; cursor: default; background: none; }
+    .icon[aria-pressed="true"] { color: #ffd978; }
+    .icon[aria-pressed="true"] svg { fill: currentColor; }
     .main {
       color: #ffd978;
       font-size: 1.1em;
@@ -140,6 +144,7 @@
 
   const SPEAKER = ['M11 5 6 9H3v6h3l5 4z', 'M15.5 8.5a5 5 0 0 1 0 7', 'M18.5 5.5a9 9 0 0 1 0 13'];
   const CLOSE = ['M6 6l12 12M18 6 6 18'];
+  const BOOKMARK = ['M6 4h12v16l-6-4.5L6 20z'];
 
   // Palabras con letras, marcas y números, incluidas contracciones (don't) y
   // compuestas con guion (well-known).
@@ -183,7 +188,15 @@
     return svg;
   }
 
-  D.createOverlay = function ({ onWord, onPopupClose }) {
+  function iconButton(paths, title) {
+    const button = el('button', 'icon');
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.append(icon(paths));
+    return button;
+  }
+
+  D.createOverlay = function ({ onWord, onPopupClose, onToggleSave }) {
     const host = document.createElement('dueto-overlay');
     host.setAttribute(
       'style',
@@ -292,7 +305,7 @@
       popup.style.bottom = `${Math.max(8, frame.clientHeight - popupPos.y + 10)}px`;
     }
 
-    // data: { word, lang, state: 'loading' | 'ok' | 'error', translation, dict, error }
+    // data: { word, lang, state: 'loading' | 'ok' | 'error', translation, dict, error, saved }
     function showPopup(anchor, data) {
       if (anchor) {
         const fr = frame.getBoundingClientRect();
@@ -302,20 +315,21 @@
       popup.textContent = '';
       const head = el('div', 'head');
       head.append(el('span', 'word', data.word));
-      const speak = el('button', 'icon');
-      speak.title = 'Escuchar';
-      speak.append(icon(SPEAKER));
+      // Se puede guardar recién cuando está la traducción, pero sacar siempre.
+      const save = iconButton(BOOKMARK, data.saved ? 'Sacar de mis palabras' : 'Guardar palabra');
+      save.setAttribute('aria-pressed', String(!!data.saved));
+      save.disabled = !data.saved && !(data.state === 'ok' && data.translation);
+      save.addEventListener('click', onToggleSave);
+      const speak = iconButton(SPEAKER, 'Escuchar');
       speak.addEventListener('click', () => {
         const u = new SpeechSynthesisUtterance(data.word);
         if (data.lang) u.lang = data.lang;
         speechSynthesis.cancel();
         speechSynthesis.speak(u);
       });
-      const close = el('button', 'icon');
-      close.title = 'Cerrar';
-      close.append(icon(CLOSE));
+      const close = iconButton(CLOSE, 'Cerrar');
       close.addEventListener('click', closePopup);
-      head.append(speak, close);
+      head.append(save, speak, close);
       popup.append(head);
 
       if (data.state === 'loading') {

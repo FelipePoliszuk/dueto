@@ -16,6 +16,7 @@
   let adShowing = false;
   let lastScan = 0;
   let lookupSeq = 0;
+  let card = null; // lo que muestra el globo abierto, y con qué se guardaría
 
   const state = {
     sets: new Map(), // key -> conjunto de pistas publicado por el hook
@@ -30,6 +31,7 @@
     trFrom: '',
     gen: 0,
     renderKey: '',
+    shown: [], // cues de origen que están en pantalla
     error: '',
     pendingToast: '',
     pausedByPopup: false,
@@ -267,7 +269,7 @@
 
   // --------------------------------------------------------------- dibujo
 
-  const overlayApi = D.createOverlay({ onWord, onPopupClose });
+  const overlayApi = D.createOverlay({ onWord, onPopupClose, onToggleSave });
 
   const hideStyle = document.createElement('style');
   hideStyle.textContent = `${platform.nativeCaptions.map((s) => `html.dueto-hide-native ${s}`).join(', ')} { display: none !important; }`;
@@ -338,6 +340,7 @@
       else if (state.nativeCues) native.text = textAt(state.nativeCues, t);
     }
 
+    state.shown = idxs;
     const key = [learn.text, learn.pending, native.text, native.pending, settings.first, settings.fontScale, settings.bottom].join('\u0001');
     if (key === state.renderKey) return;
     state.renderKey = key;
@@ -437,27 +440,84 @@
 
   // ---------------------------------------------------- traducir una palabra
 
+  // La frase en pantalla que contiene la palabra, su traducción y en qué
+  // momento empieza: es lo que se guarda junto con la palabra.
+  function phraseOf(word) {
+    const sel = state.selection;
+    const textOf = (line, i) => (line.machine ? state.translations[line.lang]?.[i] : state.cues[i].text) || '';
+    const i = state.shown.find((n) => D.words.splitPhrase(textOf(sel.learn, n), word)) ?? state.shown[0];
+    if (i == null) return { phrase: '', phraseTranslation: '', time: video?.currentTime || 0 };
+    const { start, end } = state.cues[i];
+    let phraseTranslation = '';
+    if (sel.native?.track) {
+      // Los subtítulos oficiales tienen sus propios cortes: van los que caen
+      // casi enteros dentro de la frase, o si no el que se ve en el medio.
+      const middle = (c) => (c.start + c.end) / 2;
+      const cues = state.nativeCues || [];
+      const inside = cues.filter((c) => middle(c) >= start && middle(c) < end);
+      phraseTranslation = inside.map((c) => c.text).join(' ') || textAt(cues, (start + end) / 2);
+    } else if (sel.native) phraseTranslation = textOf(sel.native, i);
+    return { phrase: textOf(sel.learn, i), phraseTranslation, time: start };
+  }
+
   async function onWord(word, anchor) {
     if (video && !video.paused) {
       control('pause');
       state.pausedByPopup = true;
     }
     const from = primary(state.selection?.learn.lang || settings.learnLang);
+    const to = settings.nativeLang;
     const seq = ++lookupSeq;
-    overlayApi.showPopup(anchor, { word, lang: from, state: 'loading' });
+    const context = phraseOf(word);
+    const link = platform.linkAt(context.time);
+    const key = D.words.keyOf(word, from);
+    card = { view: { word, lang: from, state: 'loading', saved: false }, key, entry: null };
+    const mine = card;
+    const isOpen = () => seq === lookupSeq && overlayApi.popupOpen();
+    overlayApi.showPopup(anchor, mine.view);
+
+    // Si ya estaba guardada, el marcador aparece prendido sin esperar al traductor.
+    chrome.storage.local
+      .get(key)
+      .then((items) => {
+        if (!isOpen() || !items[key]) return;
+        mine.view.saved = true;
+        overlayApi.showPopup(null, mine.view);
+      })
+      .catch(() => {});
+
     try {
-      const res = await chrome.runtime.sendMessage({ type: 'lookup', word, from, to: settings.nativeLang });
-      if (seq !== lookupSeq || !overlayApi.popupOpen()) return;
+      const res = await chrome.runtime.sendMessage({ type: 'lookup', word, from, to });
+      if (!isOpen()) return;
       if (!res?.ok) throw new Error(res?.error || 'sin respuesta');
-      overlayApi.showPopup(null, { word, lang: from, state: 'ok', translation: res.translation, dict: res.dict });
+      Object.assign(mine.view, { state: 'ok', translation: res.translation, dict: res.dict });
+      mine.entry = { word, lang: from, translation: res.translation, to, ...context, ...link, platform: platform.name };
     } catch (err) {
-      if (seq !== lookupSeq || !overlayApi.popupOpen()) return;
-      overlayApi.showPopup(null, { word, lang: from, state: 'error', error: `No se pudo traducir: ${err.message}` });
+      if (!isOpen()) return;
+      Object.assign(mine.view, { state: 'error', error: `No se pudo traducir: ${err.message}` });
     }
+    overlayApi.showPopup(null, mine.view);
+  }
+
+  async function onToggleSave() {
+    const mine = card;
+    if (!mine) return;
+    const { view, key, entry } = mine;
+    try {
+      if (view.saved) await chrome.storage.local.remove(key);
+      else if (entry) await chrome.storage.local.set({ [key]: { ...entry, savedAt: Date.now() } });
+      else return;
+      view.saved = !view.saved;
+      overlayApi.toast(view.saved ? `Guardada: ${view.word}` : `Sacada de tus palabras: ${view.word}`, 1600);
+    } catch (err) {
+      overlayApi.toast(`Dueto: no se pudo guardar (${err.message})`);
+    }
+    if (mine === card && overlayApi.popupOpen()) overlayApi.showPopup(null, view);
   }
 
   function onPopupClose() {
     lookupSeq++;
+    card = null;
     if (state.pausedByPopup) {
       state.pausedByPopup = false;
       control('play');

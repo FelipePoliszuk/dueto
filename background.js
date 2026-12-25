@@ -13,11 +13,17 @@ function remember(key, value) {
 async function google(text, from, to, extraDt = []) {
   const params = new URLSearchParams({ client: 'gtx', sl: from || 'auto', tl: to, dj: '1' });
   for (const dt of ['t', ...extraDt]) params.append('dt', dt);
-  const res = await fetch(`${ENDPOINT}?${params}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: new URLSearchParams({ q: text }),
-  });
+  let res;
+  try {
+    res = await fetch(`${ENDPOINT}?${params}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: new URLSearchParams({ q: text }),
+    });
+  } catch {
+    // El mensaje del navegador ("Failed to fetch") no le dice nada a nadie.
+    throw new Error('no hay conexión con el traductor');
+  }
   if (!res.ok) throw new Error(res.status === 429 ? 'demasiados pedidos, probá en un rato' : `el traductor respondió ${res.status}`);
   return res.json();
 }
