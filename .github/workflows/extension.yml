@@ -1,0 +1,67 @@
+name: Tests y ZIP
+
+# En cada pull request y en cada push a main corre los tests y arma el ZIP de la extensión. En main,
+# si cambió algo de la extensión desde la última versión, además publica un release con dueto.zip.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # Lo que va en el ZIP. Sin tests, documentación ni capturas.
+  ARCHIVOS: manifest.json background.js page content shared popup icons LICENSE
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Toda la historia: el número de versión es la cantidad de commits.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Sintaxis y tests
+        run: |
+          npm run check
+          npm test
+
+      - name: Armar el ZIP
+        run: |
+          version="0.$(git rev-list --count HEAD)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p build/dueto
+          cp -r $ARCHIVOS build/dueto/
+          jq --arg v "$version" '.version = $v' manifest.json > build/dueto/manifest.json
+          cd build && zip -qr ../dueto.zip dueto
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dueto.zip
+          archive: false
+          retention-days: 30
+
+      - name: Publicar el release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          anterior="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          if [ -n "$anterior" ] && git diff --quiet "$anterior" HEAD -- $ARCHIVOS; then
+            echo "La extensión no cambió desde $anterior: no hace falta otra versión."
+            exit 0
+          fi
+          git log --format='- %s' "${anterior:+$anterior..}HEAD" > notas.txt
+          gh release create "v$VERSION" dueto.zip --target "$GITHUB_SHA" --title "Dueto $VERSION" --notes-file notas.txt
